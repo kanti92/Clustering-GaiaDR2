@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "herbigclust"
+version = "1.0.0"
+description = "Density-based clustering of Gaia DR2 astrometry around Herbig Ae/Be stars"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Carles Cantero Mitjans" }]
+requires-python = ">=3.10"
+keywords = ["astronomy", "gaia", "clustering", "dbscan", "optics", "hdbscan", "star formation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
+dependencies = [
+    "numpy>=1.23",
+    "pandas>=1.5",
+    "scikit-learn>=1.3",
+    "matplotlib>=3.6",
+    "astropy>=5.2",
+]
+
+[project.optional-dependencies]
+query = ["astroquery>=0.4.7"]
+dev = ["pytest>=7", "ruff>=0.4"]
+
+[project.scripts]
+herbigclust = "herbigclust.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
