@@ -1,6 +1,6 @@
-# GaiaDR2-Herbig-clustering
+# Clustering-GaiaDR2
 
-[![CI](https://github.com/kanti92/GaiaDR2-Herbig-clustering/actions/workflows/ci.yml/badge.svg)](https://github.com/kanti92/GaiaDR2-Herbig-clustering/actions/workflows/ci.yml)
+[![CI](https://github.com/kanti92/Clustering-GaiaDR2/actions/workflows/ci.yml/badge.svg)](https://github.com/kanti92/Clustering-GaiaDR2/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -67,8 +67,8 @@ it needs no prior number of clusters and labels sparse field stars as noise.
 ## Installation
 
 ```bash
-git clone https://github.com/kanti92/GaiaDR2-Herbig-clustering.git
-cd GaiaDR2-Herbig-clustering
+git clone https://github.com/kanti92/Clustering-GaiaDR2.git
+cd Clustering-GaiaDR2
 python -m pip install -e ".[dev]"          # add ",query" to download Gaia data
 ```
 
@@ -154,7 +154,7 @@ their own.
 ## Project layout
 
 ```text
-GaiaDR2-Herbig-clustering/
+Clustering-GaiaDR2/
 ├── src/herbigclust/
 │   ├── quality.py      # DR2 quality criteria as pure DataFrame masks, RUWE, apply_quality_cuts
 │   ├── features.py     # distance, XYZ, proper motions, H_G, M_G, colour, standardisation
