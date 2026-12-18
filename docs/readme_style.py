@@ -71,11 +71,11 @@ def suffix(theme: str) -> str:
     return "_dark" if theme == "dark" else ""
 
 
-def new_figure() -> Figure:
-    """An empty figure with the card drawn on it."""
-    fig = Figure(figsize=(WIDTH, HEIGHT), dpi=DPI, facecolor=P["bg"])
+def new_figure(height: float = HEIGHT) -> Figure:
+    """An empty figure with the card drawn on it, ``height`` in inches."""
+    fig = Figure(figsize=(WIDTH, height), dpi=DPI, facecolor=P["bg"])
     FigureCanvasAgg(fig)
-    mx, my = 0.08 / WIDTH, 0.08 / HEIGHT
+    mx, my = 0.08 / WIDTH, 0.08 / height
     fig.add_artist(
         FancyBboxPatch(
             (mx, my),
@@ -94,11 +94,12 @@ def new_figure() -> Figure:
 
 def header(fig: Figure, number: int, title: str, sub: str) -> None:
     """Numbered title at the top left of the card, with one explanatory line below it."""
-    r = 0.11 / HEIGHT
+    h = fig.get_figheight()
+    y, y_sub, r = 1 - 0.5985 / h, 1 - 0.945 / h, 0.11 / h
     fig.add_artist(
         Ellipse(
-            (0.048, 0.905),
-            2 * r * HEIGHT / WIDTH,
+            (0.048, y),
+            2 * r * h / WIDTH,
             2 * r,
             transform=fig.transFigure,
             color=P["accent"],
@@ -107,7 +108,7 @@ def header(fig: Figure, number: int, title: str, sub: str) -> None:
     )
     fig.text(
         0.048,
-        0.905,
+        y,
         str(number),
         fontsize=15,
         fontweight="bold",
@@ -116,12 +117,13 @@ def header(fig: Figure, number: int, title: str, sub: str) -> None:
         va="center",
         zorder=6,
     )
-    fig.text(0.075, 0.905, title, fontsize=19, fontweight="bold", color=P["text"], va="center")
-    fig.text(0.075, 0.850, sub, fontsize=12.5, color=P["sub"], va="center")
+    fig.text(0.075, y, title, fontsize=19, fontweight="bold", color=P["text"], va="center")
+    fig.text(0.075, y_sub, sub, fontsize=12.5, color=P["sub"], va="center")
 
 
 def footer(fig: Figure, text: str) -> None:
-    fig.text(0.5, 0.035, text, fontsize=11, color=P["sub"], ha="center", va="center")
+    y = 0.2205 / fig.get_figheight()
+    fig.text(0.5, y, text, fontsize=11, color=P["sub"], ha="center", va="center")
 
 
 def panel(

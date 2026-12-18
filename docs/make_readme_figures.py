@@ -23,7 +23,7 @@ from readme_style import run
 FIGURES = {
     "what_gaia_measures": make_what_gaia_measures.make,
     "quality_cuts": make_quality_cuts.make,
-    "three_algorithms": make_three_algorithms.make,
+    "three_algorithms_side_by_side": make_three_algorithms.make,
     "consensus": make_consensus.make,
     "kinematic_groups": make_kinematic_groups.make,
 }
