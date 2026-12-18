@@ -20,13 +20,19 @@ NOISE = -1
 
 @dataclass
 class ClusteringResult:
-    """Labels from one clustering run. Noise has label ``-1``."""
+    """Labels from one clustering run. Noise has label ``-1``.
+
+    OPTICS results also carry ``reachability``, the reachability distances in the OPTICS
+    order (the reachability plot), and ``ordering``, the index of the source at every
+    position of that plot. HDBSCAN results carry the membership ``probabilities``.
+    """
 
     method: str
     labels: np.ndarray
     params: dict[str, float | int | str | None] = field(default_factory=dict)
     probabilities: np.ndarray | None = None
     reachability: np.ndarray | None = None
+    ordering: np.ndarray | None = None
 
     @property
     def n_clusters(self) -> int:
@@ -138,6 +144,7 @@ def run_optics(
         labels=labels,
         params=params,
         reachability=model.reachability_[model.ordering_],
+        ordering=model.ordering_,
     )
 
 

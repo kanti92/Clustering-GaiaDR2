@@ -28,6 +28,7 @@ dependencies = [
 [project.optional-dependencies]
 query = ["astroquery>=0.4.7"]
 dev = ["pytest>=7", "ruff>=0.4"]
+docs = ["pillow>=9", "imageio>=2.30"]
 
 [project.scripts]
 gaiaclust = "gaiaclust.cli:main"

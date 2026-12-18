@@ -140,6 +140,43 @@ def make_synthetic_region(
     return SyntheticRegion(catalogue=df, host=host, host_source_id=int(df.loc[0, "source_id"]))
 
 
+def astrometric_track(
+    ra_deg: np.ndarray | float,
+    dec_deg: np.ndarray | float,
+    parallax_mas: np.ndarray | float,
+    pmra_masyr: np.ndarray | float,
+    pmdec_masyr: np.ndarray | float,
+    epochs_yr: np.ndarray,
+    ref_epoch_yr: float = 2015.5,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apparent path of stars on the sky, proper motion plus the yearly parallax ellipse.
+
+    Returns the offsets ``(delta_ra_cosdec, delta_dec)`` in mas from the position at
+    ``ref_epoch_yr``, with shape ``(n_stars, n_epochs)``. The parallactic displacement
+    uses the barycentric position of the Earth from Astropy's built-in ephemeris, so the
+    ellipse has a semi-major axis equal to the parallax and a semi-minor axis set by the
+    ecliptic latitude. Radial motion and light-travel effects are neglected, which is
+    more than enough for an illustration of the five astrometric parameters.
+    """
+    from astropy import units as u
+    from astropy.coordinates import get_body_barycentric
+    from astropy.time import Time
+
+    ra = np.deg2rad(np.atleast_1d(np.asarray(ra_deg, dtype=float)))[:, None]
+    dec = np.deg2rad(np.atleast_1d(np.asarray(dec_deg, dtype=float)))[:, None]
+    plx = np.atleast_1d(np.asarray(parallax_mas, dtype=float))[:, None]
+    pmra = np.atleast_1d(np.asarray(pmra_masyr, dtype=float))[:, None]
+    pmdec = np.atleast_1d(np.asarray(pmdec_masyr, dtype=float))[:, None]
+    t = np.asarray(epochs_yr, dtype=float)[None, :]
+
+    earth = get_body_barycentric("earth", Time(epochs_yr, format="decimalyear"))
+    x, y, z = (c.to_value(u.au)[None, :] for c in (earth.x, earth.y, earth.z))
+    par_ra = plx * (x * np.sin(ra) - y * np.cos(ra))
+    par_dec = plx * (x * np.cos(ra) * np.sin(dec) + y * np.sin(ra) * np.sin(dec) - z * np.cos(dec))
+    dt = t - ref_epoch_yr
+    return pmra * dt + par_ra, pmdec * dt + par_dec
+
+
 def galactic_velocities_to_astrometry(
     l_deg: np.ndarray,
     b_deg: np.ndarray,

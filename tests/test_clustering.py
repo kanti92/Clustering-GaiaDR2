@@ -148,3 +148,14 @@ def test_control_recovery():
     rec = control_recovery(members, [2, 4, 9, 9, 10])
     assert rec == {"n_members": 4, "n_control": 4, "control_found": 2, "control_fraction": 0.5}
     assert control_recovery(members.iloc[0:0], [1])["control_found"] == 0
+
+
+def test_optics_keeps_the_ordering_of_its_reachability_plot(region):
+    from gaiaclust.features import add_features, standardize
+
+    data = add_features(region.catalogue).dropna(subset=["X", "Y", "Z", "pmra", "pmdec"])
+    X, _ = standardize(data)
+    res = run_optics(X, min_samples=10)
+    assert res.ordering is not None and res.reachability is not None
+    assert sorted(res.ordering.tolist()) == list(range(len(X)))
+    assert res.reachability.shape == (len(X),)
