@@ -1,10 +1,17 @@
-"""End-to-end analysis of one field, from a raw Gaia cone to consensus members."""
+"""End-to-end membership analysis of one field, from a raw Gaia cone to consensus members.
+
+This is the workflow of Canovas et al. (2019). The quality cuts are followed by
+clustering in a standardised feature space with DBSCAN, OPTICS and HDBSCAN, the
+selection of the cluster of interest for each method, and the comparison of the three
+member lists. A host star (the Herbig Ae/Be mode of the 2018 notebooks) or a control
+sample of known members can guide the selection of the cluster.
+"""
 
 from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -15,12 +22,13 @@ from .clustering import (
     ClusteringResult,
     MemberComparison,
     compare_members,
+    control_recovery,
     run_dbscan,
     run_hdbscan,
     run_optics,
     select_cluster,
 )
-from .features import CLUSTER_FEATURES, add_features, standardize
+from .features import FEATURE_SETS, MEMBERSHIP_FEATURES, add_features, standardize
 from .quality import QualityReport, apply_quality_cuts
 
 METHODS = ("dbscan", "optics", "hdbscan")
@@ -28,7 +36,12 @@ METHODS = ("dbscan", "optics", "hdbscan")
 
 @dataclass
 class PipelineConfig:
-    """Parameters of :func:`run_pipeline`. The defaults follow the 2018 analysis."""
+    """Parameters of :func:`run_pipeline`.
+
+    The quality cuts default to those of Canovas et al. (2019). The algorithm defaults
+    are small values suited to fields of a few thousand sources, and every ``eps`` left
+    to None is estimated automatically (see :func:`gaiaclust.clustering.estimate_eps`).
+    """
 
     # Quality cuts
     min_visibility_periods: int | None = 7
@@ -38,7 +51,8 @@ class PipelineConfig:
     unit_weight_error_factor: float | None = None
     photometric_excess: bool = False
     # Clustering space
-    features: tuple[str, ...] = CLUSTER_FEATURES
+    features: tuple[str, ...] | str = MEMBERSHIP_FEATURES
+    frame: str = "icrs"
     # Algorithms (eps None means automatic)
     dbscan_min_samples: int = 19
     dbscan_eps: float | None = None
@@ -63,6 +77,7 @@ class PipelineResult:
     host: dict[str, float] | None = None
     host_index: int | None = None
     config: PipelineConfig = field(default_factory=PipelineConfig)
+    control: dict[str, dict[str, float | int]] | None = None
 
     def summary(self) -> dict[str, object]:
         methods = {}
@@ -83,6 +98,7 @@ class PipelineResult:
             "host_in_catalogue": self.host_index is not None,
             "methods": methods,
             "comparison": self.comparison.summary(),
+            "control_recovery": self.control,
             "config": asdict(self.config),
         }
 
@@ -107,13 +123,17 @@ def run_pipeline(
     catalogue: pd.DataFrame,
     host: Mapping[str, float] | None = None,
     config: PipelineConfig | None = None,
+    control_ids: Sequence[int] | None = None,
 ) -> PipelineResult:
     """Quality cuts, features, the three clustering algorithms and the comparison.
 
-    ``host`` gives at least the ``ra`` and ``dec`` of the Herbig Ae/Be star. The star is
-    looked up in the filtered catalogue. If it is absent (for example because it failed
-    a cut) and ``host`` also has ``parallax``, ``pmra`` and ``pmdec``, its position in
-    the standardised space is used to pick the nearest cluster instead.
+    ``host`` (optional) gives at least the ``ra`` and ``dec`` of a host star, such as a
+    Herbig Ae/Be star. The star is looked up in the filtered catalogue. If it is absent
+    (for example because it failed a cut) and ``host`` also has every clustering
+    feature, its position in the standardised space is used to pick the nearest cluster
+    instead. ``control_ids`` (optional) are the ``source_id`` of known members. They
+    guide the selection when there is no host and give the recovery fractions of the
+    summary. Without either, the largest cluster is kept.
     """
     cfg = config or PipelineConfig()
     filtered, report = apply_quality_cuts(
@@ -125,8 +145,13 @@ def run_pipeline(
         unit_weight_error_factor=cfg.unit_weight_error_factor,
         photometric_excess=cfg.photometric_excess,
     )
-    features = list(cfg.features)
-    data = add_features(filtered.dropna(subset=features).reset_index(drop=True))
+    features = list(FEATURE_SETS[cfg.features] if isinstance(cfg.features, str) else cfg.features)
+    data = add_features(filtered, frame=cfg.frame)
+    if {"U", "V", "W"} & set(features):
+        from .kinematics import add_kinematics
+
+        data = add_kinematics(data)
+    data = data.dropna(subset=features).reset_index(drop=True)
     if len(data) < max(
         cfg.dbscan_min_samples, cfg.optics_min_samples, cfg.hdbscan_min_cluster_size
     ):
@@ -143,8 +168,16 @@ def run_pipeline(
             for k in ("parallax", "pmra", "pmdec", "pm", "Bp_Rp", "G_abs", "H"):
                 if k in data.columns and np.isfinite(data.at[host_index, k]):
                     host_dict.setdefault(k, float(data.at[host_index, k]))
-        elif all(k in host_dict for k in features):
-            host_point = scaler.transform(np.array([[host_dict[k] for k in features]]))[0]
+        else:
+            host_row = pd.DataFrame([host_dict])
+            if {"parallax", "pmra", "pmdec"} <= set(host_row.columns):
+                host_row = add_features(host_row, frame=cfg.frame)
+                if {"U", "V", "W"} & set(features):
+                    from .kinematics import add_kinematics
+
+                    host_row = add_kinematics(host_row)
+            if set(features) <= set(host_row.columns):
+                host_point = scaler.transform(host_row[features].to_numpy(dtype=float))[0]
 
     results = {
         "dbscan": run_dbscan(X, cfg.dbscan_min_samples, cfg.dbscan_eps),
@@ -153,12 +186,20 @@ def run_pipeline(
             X, cfg.hdbscan_min_cluster_size, cfg.hdbscan_min_samples, cfg.hdbscan_min_probability
         ),
     }
+    reference = None
+    if control_ids is not None:
+        reference = data["source_id"].isin(pd.unique(np.asarray(control_ids))).to_numpy()
     selection: dict[str, tuple[int | None, str]] = {}
     members: dict[str, pd.DataFrame] = {}
     for name, res in results.items():
         data[f"label_{name}"] = res.labels
         label, how = select_cluster(
-            res.labels, X, host_index=host_index, host_point=host_point, strategy=cfg.strategy
+            res.labels,
+            X,
+            host_index=host_index,
+            host_point=host_point,
+            reference=reference,
+            strategy=cfg.strategy,
         )
         selection[name] = (label, how)
         mask = res.labels == label if label is not None else np.zeros(len(data), dtype=bool)
@@ -166,6 +207,10 @@ def run_pipeline(
 
     key = "source_id" if "source_id" in data.columns else ["ra", "dec"]
     comparison = compare_members(members, key=key)
+    control = None
+    if control_ids is not None:
+        lists = {**members, "combined": comparison.combined, "common": comparison.common}
+        control = {name: control_recovery(m, control_ids) for name, m in lists.items()}
     return PipelineResult(
         catalogue=data,
         quality=report,
@@ -176,6 +221,7 @@ def run_pipeline(
         host=host_dict,
         host_index=host_index,
         config=cfg,
+        control=control,
     )
 
 

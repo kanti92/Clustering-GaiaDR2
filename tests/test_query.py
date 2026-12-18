@@ -1,6 +1,7 @@
+import numpy as np
 import pytest
 
-from herbigclust.query import DEFAULT_COLUMNS, build_cone_query
+from gaiaclust.query import DEFAULT_COLUMNS, build_cone_query, cone_tiles
 
 
 def test_cone_query_text():
@@ -37,3 +38,46 @@ def test_cone_query_options():
 def test_cone_query_rejects_bad_input(kwargs):
     with pytest.raises(ValueError):
         build_cone_query(**kwargs)
+
+
+def test_paper_query_with_ruwe_join_and_parallax_window():
+    q = build_cone_query(
+        247.0,
+        -24.0,
+        3.5,
+        min_parallax=5,
+        max_parallax=9,
+        min_parallax_over_error=10,
+        ruwe_table="gaiadr2.ruwe",
+        columns=["source_id", "ra"],
+    )
+    assert q == (
+        "SELECT g.source_id, g.ra, r.ruwe\n"
+        "FROM gaiadr2.gaia_source AS g LEFT OUTER JOIN gaiadr2.ruwe AS r "
+        "ON g.source_id = r.source_id\n"
+        "WHERE 1 = CONTAINS(POINT('ICRS', g.ra, g.dec), "
+        "CIRCLE('ICRS', 247.000000, -24.000000, 3.500000)) "
+        "AND g.parallax > 5 AND g.parallax < 9 AND g.parallax_over_error > 10"
+    )
+
+
+def test_cone_tiles_cover_the_cone_without_overlap():
+    tiles = cone_tiles(247.0, -24.0, 3.5, 1.0)
+    rng = np.random.default_rng(0)
+    r = 3.5 * np.sqrt(rng.uniform(size=5000))
+    phi = rng.uniform(0, 2 * np.pi, 5000)
+    dec = -24.0 + r * np.sin(phi)
+    ra = 247.0 + r * np.cos(phi) / np.cos(np.deg2rad(dec))
+    hits = np.zeros(ra.size, dtype=int)
+    for r0, r1, d0, d1 in tiles:
+        hits += (ra >= r0) & (ra < r1) & (dec >= d0) & (dec < d1)
+    assert np.all(hits == 1)
+    assert len(tiles) < 64  # corners of the bounding box are dropped
+    q = build_cone_query(247.0, -24.0, 3.5, tile=tiles[0])
+    assert f"ra >= {tiles[0][0]:.6f}" in q and f"dec < {tiles[0][3]:.6f}" in q
+
+
+@pytest.mark.parametrize("centre", [(0.5, 0.0), (10.0, 88.0)])
+def test_cone_tiles_rejects_wrapping_cones(centre):
+    with pytest.raises(ValueError):
+        cone_tiles(*centre, 3.0)

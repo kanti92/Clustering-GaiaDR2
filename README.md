@@ -4,65 +4,125 @@
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-Unsupervised, density-based clustering of Gaia DR2 astrometry to find the young stellar
-groups that surround Herbig Ae/Be stars.
+Unsupervised, density-based clustering (DBSCAN, OPTICS and HDBSCAN) of Gaia DR2
+astrometry and kinematics.
 
-`herbigclust` takes a Gaia cone around a star, cleans it with the astrometric and
-photometric quality criteria recommended for DR2, and searches the five-dimensional space
-of position, parallax and proper motion with three algorithms (DBSCAN, OPTICS and
-HDBSCAN). It then keeps the group that contains the host star and compares the member
-lists of the three methods to separate robust members from borderline ones.
+`gaiaclust` is a tested Python package that cleans a Gaia DR2 sample with the quality
+criteria recommended for that release, builds a standardised feature space (Cartesian
+positions and proper motions, or Galactic space velocities), runs the three
+density-based algorithms and compares their outputs to separate robust members from
+borderline ones. The code behind it was used in two refereed papers that I co-authored,
+one on the membership of a star-forming region and one on kinematic substructure in the
+solar neighbourhood (see [Results](#results)).
 
-![Diagnostic figure of the synthetic demo](docs/demo_diagnostics.png)
+## Why density-based clustering on Gaia
 
-*Output of `herbigclust demo` on a synthetic field. Grey points are the Gaia-like sources
-that pass the quality cuts, orange points are the members found by all three algorithms,
-blue points are found by only some of them, and the star marks the host.*
-
-## Scientific motivation
-
-Herbig Ae/Be stars are young (a few Myr), intermediate-mass (about 2 to 10 solar masses)
-pre-main-sequence stars. They rarely form alone. Many of them sit in, or near, a group of
-lower-mass stars born from the same molecular cloud, and those siblings share the
-distance and the space motion of the Herbig star. Finding them tells us about the
-environment in which intermediate-mass stars form and about the clustering of star
-formation.
-
-Gaia DR2 measured positions, parallaxes and proper motions for more than a billion stars.
-Around each Herbig star the co-moving siblings appear as an overdensity in
-(ra, dec, parallax, pmra, pmdec), on top of a much larger population of unrelated field
-stars. Density-based clustering is a natural tool to pick out such overdensities, since
-it needs no prior number of clusters and labels sparse field stars as noise.
+Young stars born in the same molecular cloud share their position and their space
+motion for a few million years, and stars trapped by the same dynamical feature of the
+Galaxy share their velocity. In Gaia data both appear as overdensities on top of a much
+larger population of unrelated field stars. Density-based algorithms are a natural tool
+to pick them out, since they need no prior number of clusters, do not assume Gaussian
+shapes and label sparse field stars as noise. Each algorithm has its own biases (DBSCAN
+assumes a single density, OPTICS and HDBSCAN follow density gradients), so comparing the
+three gives a more robust selection than any of them alone.
 
 ## Method
 
-1. **Quality cuts** (`herbigclust.quality`). Duplicated `source_id`s are removed and the
+1. **Quality cuts** (`gaiaclust.quality`). Duplicated `source_id`s are removed and the
    sources must have more than 7 visibility periods, a parallax signal-to-noise ratio
-   above 10 and a renormalised unit weight error (RUWE) below 1.4. The RUWE is computed
-   from the unit weight error and a `u0(G, BP-RP)` normalisation table when the catalogue
-   does not already provide it. The unit-weight-error criterion and the BP/RP flux excess
-   criterion of Lindegren et al. (2018) are implemented as well and can be switched on.
-2. **Features** (`herbigclust.features`). The clustering uses
-   `ra, dec, parallax, pmra, pmdec`, each scaled to zero mean and unit variance. The
-   distance, heliocentric XYZ, total proper motion, reduced proper motion `H_G`,
-   absolute magnitude `M_G` and `BP-RP` colour are derived for the diagnostic plots.
-3. **Clustering** (`herbigclust.clustering`), with scikit-learn implementations.
-   - DBSCAN, with `eps` read from the sorted k-distance curve.
-   - OPTICS, with clusters cut from the reachability plot at a given `eps` (the
-     steepness-based `xi` extraction is also available).
-   - HDBSCAN, optionally discarding members with a low membership probability.
+   above 10 and a renormalised unit weight error (RUWE) below 1.4, following Lindegren et
+   al. (2018) and the DR2 RUWE technical note. The RUWE is read from the catalogue, or
+   computed from the unit weight error and a `u0(G, BP-RP)` table. The unit-weight-error
+   and BP/RP flux excess criteria of Lindegren et al. (2018) can be switched on as well.
+2. **Features** (`gaiaclust.features`, `gaiaclust.kinematics`). Three feature sets are
+   provided, each scaled to zero mean and unit variance before clustering.
+   - `membership`, the Cartesian position `X, Y, Z` (from `d = 1 / parallax`) and the
+     proper motions `pmra, pmdec`.
+   - `kinematic`, the space velocities `U, V`, the peculiar velocity
+     `Vpec = sqrt(U² + V² + W²)`, the Toomre velocity `VToomre = sqrt(U² + W²)` and
+     `VΔE = sqrt(U² + 2V²)`, with `U, V, W` computed by Astropy from the astrometry and a
+     zero radial velocity when none is measured.
+   - `sky`, the sky position, parallax and proper motions.
+3. **Clustering** (`gaiaclust.clustering`), with the scikit-learn implementations.
+   - DBSCAN with a given `eps`, or an `eps` taken automatically from the knee of the
+     sorted k-distance curve.
+   - OPTICS, with clusters cut from the reachability plot at a given (or automatic)
+     `eps`, or with the steepness-based `xi` extraction.
+   - HDBSCAN with a membership-probability threshold, up to 1 (only members with 100 %
+     probability).
+4. **Selection and consensus**. For each algorithm the cluster of interest is the one
+   holding most of a control sample of known members, the one containing a given host
+   star, or the largest one. The member lists of the three algorithms are merged into a
+   *combined* sample, each source with a DOH flag (for example `YNY`, found by DBSCAN
+   and HDBSCAN but not OPTICS). The *common* sample is the set of `YYY` sources.
 
-   In the original analysis `eps` was read by eye at the point where the dense group
-   gives way to the field. Here that choice is automated by taking the knee of the lower
-   half of the sorted distance curve, and a fixed value can still be passed.
-4. **Cluster selection**. For each method the group of the host star is the cluster that
-   contains it. If the star itself was removed by the cuts or labelled as noise, the
-   cluster with the member closest to it in the scaled space is used, and the largest
-   cluster is the last resort.
-5. **Consensus** (`compare_members`). The three member lists are merged into *combined*
-   (found by any method), *common* (found by all of them) and *uncommon* (the rest).
-   Common members are the most reliable candidates, while uncommon ones deserve a closer
-   look.
+## Results
+
+### 1. Members of the ρ Ophiuchi star-forming region
+
+Cánovas, Cantero et al. 2019, A&A,
+*Census of ρ Oph candidate members from Gaia Data Release 2*
+([arXiv:1902.07600](https://arxiv.org/abs/1902.07600)).
+
+The paper queried a 3.5° cone around (α, δ) = (247.0°, −24.0°) with
+5 < ϖ < 9 mas and ϖ/σϖ > 10, which after the quality cuts gave a Gaia sample of 2300
+sources. A control sample of 188 known members served as a reference. The three
+algorithms were run in the standardised `X, Y, Z, pmra, pmdec` space, with `eps` taken
+from the k-distance curve (DBSCAN) and from the end of the main valley of the
+reachability plot (OPTICS), and with a membership probability of 1 for HDBSCAN. On
+average each algorithm recovered about 84 % of the control sample. OPTICS and HDBSCAN
+also found a smaller secondary cluster with proper motions close to those of Upper
+Scorpius.
+
+Published numbers (Table 2 and Sect. 3.5 of the paper):
+
+| Algorithm | mPts or mCls | eps | Main cluster | Control recovered |
+|---|---:|---:|---:|---:|
+| DBSCAN | 100 / 130 / 160 | 0.373 / 0.418 / 0.455 | 492 / 524 / 552 | 82.4 / 83.0 / 84.0 % |
+| OPTICS | 14 / 16 / 18 | 0.245 / 0.259 / 0.265 | 451 / 494 / 497 | 83.5 / 83.5 / 84.6 % |
+| HDBSCAN | 21 / 35 / 50 | probability = 1 | 427 / 502 / 462 | 81.4 / 86.7 / 84.0 % |
+
+Merging DBSCAN (mPts = 100), OPTICS (mPts = 14) and HDBSCAN (mCls = 21) gave a combined
+sample of 532 sources and a common sample of 391 sources, 148 of them in the control
+sample. Of the 243 common sources outside the control sample, 166 had no entry in
+SIMBAD at the time and were presented as new candidate members.
+
+**Reproduction with this package (pending).** `examples/reproduce_rho_oph.py` downloads
+the same Gaia sample from the public archive (the DR2 cone joined to the DR2 RUWE table),
+applies the same cuts, runs the nine configurations of Table 2 and builds the combined
+and common samples, writing a figure and a JSON file with every number next to the
+published one. Its pure parts (queries, cuts, clustering and figure) are tested on
+synthetic data, but the full run against the archive has not been completed yet, so no
+reproduced numbers are reported here. Some differences are expected even then, since
+the paper used `pyclustering` for OPTICS and the `hdbscan` package, while this code uses
+the scikit-learn implementations, and the 188-source control sample is not distributed
+with this repository.
+
+### 2. White dwarfs in the Hercules stream
+
+Torres, Cantero et al. 2019, A&A Letters,
+*Gaia DR2 white dwarfs in the Hercules stream*
+([arXiv:1908.02972](https://arxiv.org/abs/1908.02972)).
+
+This letter studied the Gaia DR2 white dwarfs within 100 pc, previously classified into
+thin-disk, thick-disk and halo populations. White dwarfs have no Gaia radial velocities,
+so `U, V, W` were derived from the astrometry alone. An overdensity of thick-disk white
+dwarfs appeared in the UV plane, in a box centred on (U, V) = (−55, −50) km/s with a size
+of (60, 50) km/s. HDBSCAN was applied inside that box to the standardised
+`U, V, Vpec, VToomre, VΔE` space, with a minimum cluster size between 10 and 30 and a
+membership probability above 0.9. Besides a main group of about 400 field thin-disk
+white dwarfs, it found three substreams.
+
+| Substream | White dwarfs | (U, V) [km/s] |
+|---|---:|---|
+| Her a | 19 | (−59 ± 2, −55 ± 3) |
+| Her b | 18 | (−69 ± 2, −41 ± 2) |
+| Her c | 20 | (−30 ± 2, −51 ± 1) |
+
+The classified white dwarf sample comes from separate work and is not available in a
+form that this repository could download, so this result is not re-run here. The same
+analysis is available as `gaiaclust kinematics`, and the test suite checks it on a
+synthetic sample with three injected substreams.
 
 ## Installation
 
@@ -76,13 +136,15 @@ Python 3.10 or newer is required. The core dependencies are NumPy, pandas,
 scikit-learn (1.3 or newer, which ships HDBSCAN), Matplotlib and Astropy. The optional
 `query` extra installs `astroquery`.
 
-## Quickstart
+## Usage
+
+### Quickstart on synthetic data
 
 The demo draws a reproducible synthetic cone (3000 field stars and a young group of 80
-stars around a host star), runs the full pipeline and writes the results.
+stars around a host star), runs the full membership pipeline and writes the results.
 
 ```bash
-herbigclust demo --out demo_output
+gaiaclust demo --out demo_output
 ```
 
 ```text
@@ -92,80 +154,111 @@ visibility_periods > 7          3002
 parallax S/N > 10               2217
 RUWE < 1.4                      2159
 
-dbscan   clusters=4   noise=1777   selected=0 (host) members=74
-optics   clusters=5   noise=2032   selected=0 (host) members=74
-hdbscan  clusters=2   noise=124    selected=0 (host) members=67
+dbscan   clusters=4   noise=1778   selected=0 (host) members=74
+optics   clusters=6   noise=2047   selected=0 (host) members=74
+hdbscan  clusters=2   noise=389    selected=0 (host) members=64
 
-common=67 combined=74 uncommon=7
+common=64 combined=74 uncommon=10
 
 purity / completeness against the injected group
   dbscan   1.00 / 1.00
   optics   1.00 / 1.00
-  hdbscan  1.00 / 0.91
-  common   1.00 / 0.91
+  hdbscan  1.00 / 0.86
+  common   1.00 / 0.86
 ```
+
+![Diagnostic figure of the synthetic demo](docs/demo_membership.png)
+
+*Output of `gaiaclust demo`. Grey points are the synthetic sources that pass the quality
+cuts, orange points are the members found by all three algorithms, blue points are found
+by only some of them, and the star marks the host star.*
 
 The output directory holds the clustered catalogue with one label column per method,
 one CSV per member list (`members_dbscan.csv`, `common.csv`, `combined.csv`,
 `uncommon.csv`, ...), a `summary.json` with every parameter and count, and the
-diagnostic figure `diagnostics.png`.
+diagnostic figure. The synthetic field is a toy model in which the group is well
+separated from the field, so these scores only show that the pipeline works end to end.
 
-The synthetic field is a toy model in which the group is well separated from the field,
-so these scores show that the pipeline works end to end. They are not a measure of
-performance on real Gaia data.
-
-## Usage on a real Gaia cone
-
-Download a one-degree DR2 cone around a Herbig Ae/Be star (here HD 143006) from the ESA
-Gaia archive, then run the analysis.
+### Membership of a star-forming region
 
 ```bash
-herbigclust query --ra 239.65375 --dec -22.95444 --radius 1.0 --out hd143006_cone.csv
-herbigclust run --input hd143006_cone.csv --ra 239.65375 --dec -22.95444 \
-    --u0-table table_u0_g_col.txt --out results/hd143006
+gaiaclust query --ra 247.0 --dec -24.0 --radius 1.0 --min-parallax 5 --max-parallax 9 \
+    --min-parallax-snr 10 --ruwe-table gaiadr2.ruwe --out cone.csv
+gaiaclust run --input cone.csv --out results/region \
+    --dbscan-min-samples 100 --dbscan-eps 0.373 \
+    --optics-min-samples 14 --optics-eps 0.245 \
+    --hdbscan-min-cluster-size 21 --hdbscan-min-probability 1.0
 ```
 
-The DR2 `gaia_source` table has no RUWE column, so `--u0-table` points to the `u0(G,
-BP-RP)` table distributed by the Gaia collaboration with the DR2 RUWE technical note
-(Lindegren 2018). The table is not included in this repository. Without it the RUWE cut is
-skipped with a warning. Use `herbigclust query --dry-run` to print the ADQL query instead
-of running it. Every threshold and algorithm parameter is a command-line option, listed
-by `herbigclust run --help`.
+Every threshold and algorithm parameter is a command-line option (`gaiaclust run
+--help`). `--control known_members.csv` (a CSV with a `source_id` column) selects for
+each algorithm the cluster holding most known members and reports how many of them are
+recovered. Without it the largest cluster is kept. Large cones can exceed the time limit
+of the Gaia archive, in which case `gaiaclust.query.cone_tiles` splits them into tiles,
+as done in `examples/reproduce_rho_oph.py`.
 
-The same pipeline is available from Python.
+### Kinematic groups
+
+```bash
+gaiaclust kinematics --input white_dwarfs.csv --out results/hercules \
+    --box-u -55 --box-v -50 --box-du 60 --box-dv 50 \
+    --min-cluster-size 15 --min-probability 0.9
+```
+
+The input needs `ra, dec, parallax, pmra, pmdec`. The command writes the sources in the
+box with their HDBSCAN labels and a table of groups with their mean U and V.
+
+### Host-star mode
+
+The first version of this code (2018) also searched for the young groups around
+individual Herbig Ae/Be stars. That mode is still available. With `--host-ra` and
+`--host-dec` the cluster that contains the host star is selected for each algorithm,
+with a fallback to the nearest cluster when the star itself does not pass the cuts.
+
+```bash
+gaiaclust run --input cone.csv --out results/host --host-ra 239.65375 --host-dec -22.95444
+```
+
+### Python API
 
 ```python
 import pandas as pd
-from herbigclust import PipelineConfig, run_pipeline
+from gaiaclust import PipelineConfig, find_kinematic_groups, run_pipeline
 
-cone = pd.read_csv("hd143006_cone.csv")
-config = PipelineConfig(u0_table="table_u0_g_col.txt", dbscan_min_samples=19)
-result = run_pipeline(cone, host={"ra": 239.65375, "dec": -22.95444}, config=config)
-
+cone = pd.read_csv("cone.csv")
+config = PipelineConfig(
+    dbscan_min_samples=100,
+    dbscan_eps=0.373,
+    optics_min_samples=14,
+    optics_eps=0.245,
+    hdbscan_min_cluster_size=21,
+    hdbscan_min_probability=1.0,
+)
+result = run_pipeline(cone, config=config)
 print(result.quality)
-print(result.comparison.summary())
-result.comparison.common.to_csv("common_members.csv", index=False)
-```
+print(result.comparison.summary())  # common, combined, uncommon and DOH flags
 
-The building blocks (`apply_quality_cuts`, `add_features`, `standardize`, `run_dbscan`,
-`run_optics`, `run_hdbscan`, `select_cluster`, `compare_members`) can also be used on
-their own.
+data, groups = find_kinematic_groups(pd.read_csv("white_dwarfs.csv"))
+```
 
 ## Project layout
 
 ```text
 Clustering-GaiaDR2/
-├── src/herbigclust/
+├── src/gaiaclust/
 │   ├── quality.py      # DR2 quality criteria as pure DataFrame masks, RUWE, apply_quality_cuts
-│   ├── features.py     # distance, XYZ, proper motions, H_G, M_G, colour, standardisation
-│   ├── clustering.py   # DBSCAN / OPTICS / HDBSCAN, eps estimation, selection, consensus
-│   ├── query.py        # ADQL cone-search builder and optional astroquery download
-│   ├── synthetic.py    # reproducible synthetic cone with a young moving group
+│   ├── features.py     # distance, XYZ, proper motions, H_G, M_G, colour, feature sets, scaling
+│   ├── kinematics.py   # U, V, W from astrometry, Vpec, VToomre, VΔE, UV box, kinematic search
+│   ├── clustering.py   # DBSCAN / OPTICS / HDBSCAN, eps estimate, selection, DOH comparison
+│   ├── query.py        # ADQL cone search (parallax window, RUWE join, tiles), astroquery fetch
+│   ├── synthetic.py    # synthetic cone with a young group, synthetic kinematic substreams
 │   ├── plotting.py     # six-panel diagnostic figure
-│   ├── pipeline.py     # end-to-end run_pipeline and write_outputs
-│   └── cli.py          # herbigclust run / demo / query
+│   ├── pipeline.py     # end-to-end membership pipeline and outputs
+│   └── cli.py          # gaiaclust run / kinematics / demo / query
+├── examples/
+│   └── reproduce_rho_oph.py   # re-runs the ρ Oph analysis on the public Gaia archive
 ├── tests/              # pytest suite, runs in a few seconds
-├── docs/               # README figure
+├── docs/               # README figures
 └── .github/workflows/  # lint and tests on Python 3.10 to 3.12
 ```
 
@@ -177,40 +270,35 @@ pytest
 ```
 
 The tests cover the quality criteria on hand-built rows with known outcomes, the derived
-quantities against analytic values, the recovery of the synthetic group by each
-algorithm, the cluster selection and comparison logic, the ADQL builder and the command
-line interface.
+quantities and space velocities against analytic values and round trips, the recovery of
+synthetic groups and substreams, the cluster selection, the DOH comparison, the ADQL
+builder, the reproduction script on synthetic data and the command line interface.
 
-## Background and history
+## History
 
-This project started in 2018 during my traineeship at the European Space Agency (ESA,
-Madrid), where I adapted density-based clustering to Gaia DR2 data around Herbig Ae/Be
-stars. The original analysis identified 166 new candidate members (about 50 % more than
-previous catalogues), a result obtained with the original notebooks and per-target
-parameter choices and not reproduced here.
-
-The code in this repository is a 2026 re-implementation of that 2018 research code. It
-keeps the scientific logic of the original (the same quality criteria and thresholds, the
-same clustering space and the three algorithms with the comparison of their members),
-and replaces the rest with a tested package. The main changes are scikit-learn
-implementations of all three algorithms instead of the separate `hdbscan` and
-`pyclustering` packages, an automatic `eps` estimate instead of a value read by eye, the
-selection of the host star's cluster instead of a cluster index chosen by hand, a
-synthetic data generator, a command line interface and a test suite. Several bugs of the
-original code were fixed along the way.
+The code started in 2018 during my traineeship at the European Space Agency (ESAC,
+Madrid), where it was written for the ρ Oph census and for the search of young groups
+around Herbig Ae/Be stars, and it was later used for the Hercules stream letter. This
+repository is a 2026 re-implementation of that research code as a tested package. It
+keeps the scientific logic (the same quality criteria, feature spaces, algorithms and
+comparison of their members) and replaces the rest. All three algorithms now come from
+scikit-learn instead of the separate `hdbscan` and `pyclustering` packages used at the
+time, `eps` can also be estimated automatically, and the package adds a command line
+interface, synthetic data generators and a test suite. The published numbers above
+belong to the papers, and numbers obtained with this code are labelled as such.
 
 ## References
 
-- Gaia Collaboration, Brown et al. 2018, A&A 616, A1, *Gaia Data Release 2. Summary of the
-  contents and survey properties*.
-- Lindegren et al. 2018, A&A 616, A2, *Gaia Data Release 2. The astrometric solution*.
-- Arenou et al. 2018, A&A 616, A17, *Gaia Data Release 2. Catalogue validation*.
-- Ester et al. 1996, KDD-96, *A density-based algorithm for discovering clusters in large
-  spatial databases with noise* (DBSCAN).
-- Ankerst et al. 1999, SIGMOD, *OPTICS. Ordering points to identify the clustering
-  structure*.
-- Campello, Moulavi and Sander 2013, PAKDD, *Density-based clustering based on
-  hierarchical density estimates* (HDBSCAN).
+- Cánovas, H., Cantero, C., et al. 2019, A&A, *Census of ρ Oph candidate members from
+  Gaia Data Release 2*, [arXiv:1902.07600](https://arxiv.org/abs/1902.07600).
+- Torres, S., Cantero, C., et al. 2019, A&A Letters, *Gaia DR2 white dwarfs in the
+  Hercules stream*, [arXiv:1908.02972](https://arxiv.org/abs/1908.02972).
+- Gaia Collaboration, Brown et al. 2018, A&A 616, A1.
+- Lindegren et al. 2018, A&A 616, A2.
+- Arenou et al. 2018, A&A 616, A17.
+- Ester et al. 1996, KDD-96 (DBSCAN).
+- Ankerst et al. 1999, SIGMOD (OPTICS).
+- Campello, Moulavi and Sander 2013, PAKDD (HDBSCAN).
 
 ## License
 

@@ -172,10 +172,10 @@ def apply_quality_cuts(
 ) -> tuple[pd.DataFrame, QualityReport]:
     """Apply the quality cuts in sequence and report how many sources survive each one.
 
-    The defaults reproduce the filtering used for the Herbig Ae/Be fields, namely
-    duplicate removal, more than 7 visibility periods, parallax S/N above 10 and
-    RUWE below 1.4. The ``u < 1.2 u_max`` and BP/RP excess criteria are available but
-    off by default, since they were not part of that filtering run. Passing ``None``
+    The defaults reproduce the filtering of Canovas et al. (2019) and of the 2018
+    notebooks, namely duplicate removal, more than 7 visibility periods, parallax S/N
+    above 10 and RUWE below 1.4. The ``u < 1.2 u_max`` and BP/RP excess criteria are
+    available but off by default, since they were not part of that filtering. Passing ``None``
     disables a cut.
 
     The RUWE is taken from a ``ruwe`` column if the catalogue has one. Otherwise it is

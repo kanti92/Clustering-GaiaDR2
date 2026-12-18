@@ -1,6 +1,6 @@
 import pytest
 
-from herbigclust.synthetic import make_synthetic_region
+from gaiaclust.synthetic import make_synthetic_region
 
 
 @pytest.fixture(scope="session")

@@ -49,7 +49,7 @@ def plot_diagnostics(
     Panels show proper motions, sky positions, total proper motion against parallax, the
     reduced-proper-motion diagram, the colour-absolute magnitude diagram and colour
     against parallax. ``field`` and every frame of ``groups`` need the columns produced
-    by :func:`herbigclust.features.add_features`. Panels whose columns are missing are
+    by :func:`gaiaclust.features.add_features`. Panels whose columns are missing are
     left empty. ``groups`` are drawn in order, so put the most selective list last.
     """
     fig = Figure(figsize=(15, 9.5))

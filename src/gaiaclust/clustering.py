@@ -7,7 +7,7 @@ and compare the members found by the different methods.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -147,15 +147,16 @@ def run_hdbscan(
     min_samples: int | None = None,
     min_probability: float = 0.0,
 ) -> ClusteringResult:
-    """HDBSCAN. Members with membership probability ``<= min_probability`` become noise.
+    """HDBSCAN. Members with membership probability below ``min_probability`` become noise.
 
-    The probability threshold mirrors the ``prob_rate`` filter of the original analysis,
-    which used 0.9 there. The default here keeps every member, and the pipeline uses 0.5.
+    ``min_probability=1.0`` keeps only the members with 100 % probability, the choice of
+    Canovas et al. (2019). Torres et al. (2019) used 0.9 and the 2018 notebooks 0.9 as
+    well. The default keeps every member.
     """
     model = HDBSCAN(min_cluster_size=min_cluster_size, min_samples=min_samples).fit(X)
     labels = model.labels_.copy()
     if min_probability > 0:
-        labels[model.probabilities_ <= min_probability] = NOISE
+        labels[model.probabilities_ < min_probability] = NOISE
     return ClusteringResult(
         method="hdbscan",
         labels=labels,
@@ -177,6 +178,7 @@ def select_cluster(
     *,
     host_index: int | None = None,
     host_point: np.ndarray | None = None,
+    reference: np.ndarray | None = None,
     strategy: str = "auto",
 ) -> tuple[int | None, str]:
     """Pick the cluster that represents the host star's group.
@@ -187,6 +189,8 @@ def select_cluster(
       position in ``labels``), if the host is not noise.
     - ``"nearest"`` returns the cluster with the member closest to ``host_point`` in the
       same (standardised) space as ``X``.
+    - ``"reference"`` returns the cluster holding most of the sources flagged in the
+      boolean array ``reference`` (for example a control sample of known members).
     - ``"largest"`` returns the most populated cluster.
 
     Returns the chosen label (None if there is no cluster) and the strategy that
@@ -196,7 +200,7 @@ def select_cluster(
     valid = labels != NOISE
     if not valid.any():
         return None, "none"
-    order = ["host", "nearest", "largest"] if strategy == "auto" else [strategy]
+    order = ["host", "nearest", "reference", "largest"] if strategy == "auto" else [strategy]
     for name in order:
         if name == "host":
             if host_index is not None and labels[host_index] != NOISE:
@@ -205,6 +209,11 @@ def select_cluster(
             if host_point is not None and X is not None:
                 d = np.linalg.norm(X[valid] - np.asarray(host_point, dtype=float), axis=1)
                 return int(labels[valid][np.argmin(d)]), "nearest"
+        elif name == "reference":
+            if reference is not None and np.asarray(reference, dtype=bool)[valid].any():
+                ref = np.asarray(reference, dtype=bool) & valid
+                values, counts = np.unique(labels[ref], return_counts=True)
+                return int(values[np.argmax(counts)]), "reference"
         elif name == "largest":
             values, counts = np.unique(labels[valid], return_counts=True)
             return int(values[np.argmax(counts)]), "largest"
@@ -215,18 +224,20 @@ def select_cluster(
 
 @dataclass
 class MemberComparison:
-    """Members shared by all methods, found by any method, and found by only some."""
+    """Members found by every method (common), by any (combined) and by only some."""
 
     common: pd.DataFrame
     combined: pd.DataFrame
     uncommon: pd.DataFrame
-    n_methods: pd.Series
+    methods: tuple[str, ...]
 
-    def summary(self) -> dict[str, int]:
+    def summary(self) -> dict[str, object]:
+        """Counts, plus how many members carry each DOH-style flag string."""
         return {
             "common": len(self.common),
             "combined": len(self.combined),
             "uncommon": len(self.uncommon),
+            "flags": {str(k): int(v) for k, v in self.combined["flags"].value_counts().items()},
         }
 
 
@@ -238,24 +249,48 @@ def compare_members(
     ``combined`` is the union of all members, ``common`` the members found by every
     method and ``uncommon`` the rest of ``combined``. Rows are identified by ``key``
     (``source_id`` by default, or for example ``["ra", "dec"]``). The returned frames
-    carry an ``n_methods`` column and one boolean column ``in_<method>`` per method.
+    carry one boolean column ``in_<method>`` per method, ``n_methods``, and ``flags``, a
+    Y/N string in the order of ``members``. With DBSCAN, OPTICS and HDBSCAN in that order
+    this is the DOH column of Canovas et al. (2019), and the common sample is ``"YYY"``.
     """
     if not members:
         raise ValueError("compare_members() needs at least one member list")
     keys = [key] if isinstance(key, str) else list(key)
-    frames = []
-    for name, df in members.items():
-        frames.append(df.assign(**{f"in_{name}": True}))
-    combined = pd.concat(frames, ignore_index=True)
     flag_cols = [f"in_{name}" for name in members]
-    flags = combined.groupby(keys, sort=False)[flag_cols].any()
-    first = combined.drop(columns=flag_cols).drop_duplicates(subset=keys).set_index(keys)
+    frames = [df.assign(**{f"in_{name}": True}) for name, df in members.items()]
+    stacked = pd.concat(frames, ignore_index=True)
+    for col in flag_cols:
+        stacked[col] = stacked[col].eq(True)
+    flags = stacked.groupby(keys, sort=False)[flag_cols].any()
+    first = stacked.drop(columns=flag_cols).drop_duplicates(subset=keys).set_index(keys)
     combined = first.join(flags).reset_index()
     combined["n_methods"] = combined[flag_cols].sum(axis=1).astype(int)
+    combined["flags"] = [
+        "".join("Y" if v else "N" for v in row) for row in combined[flag_cols].to_numpy()
+    ]
     is_common = combined["n_methods"] == len(members)
     return MemberComparison(
         common=combined.loc[is_common].reset_index(drop=True),
         combined=combined,
         uncommon=combined.loc[~is_common].reset_index(drop=True),
-        n_methods=combined.set_index(keys)["n_methods"],
+        methods=tuple(members),
     )
+
+
+def control_recovery(
+    members: pd.DataFrame,
+    control_ids: Sequence[int] | pd.Series | np.ndarray,
+    key: str = "source_id",
+) -> dict[str, float | int]:
+    """How many sources of a control sample of known members a member list recovers.
+
+    This is the "Control" column of Table 2 in Canovas et al. (2019).
+    """
+    control = pd.Index(pd.unique(np.asarray(control_ids)))
+    found = int(control.isin(members[key]).sum()) if len(members) else 0
+    return {
+        "n_members": len(members),
+        "n_control": len(control),
+        "control_found": found,
+        "control_fraction": found / len(control) if len(control) else float("nan"),
+    }

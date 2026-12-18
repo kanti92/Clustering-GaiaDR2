@@ -3,14 +3,14 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "herbigclust"
+name = "gaiaclust"
 version = "1.0.0"
-description = "Density-based clustering of Gaia DR2 astrometry around Herbig Ae/Be stars"
+description = "Density-based clustering (DBSCAN, OPTICS, HDBSCAN) of Gaia DR2 astrometry and kinematics"
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Carles Cantero Mitjans" }]
 requires-python = ">=3.10"
-keywords = ["astronomy", "gaia", "clustering", "dbscan", "optics", "hdbscan", "star formation"]
+keywords = ["astronomy", "gaia", "clustering", "dbscan", "optics", "hdbscan", "star formation", "kinematics"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -30,7 +30,7 @@ query = ["astroquery>=0.4.7"]
 dev = ["pytest>=7", "ruff>=0.4"]
 
 [project.scripts]
-herbigclust = "herbigclust.cli:main"
+gaiaclust = "gaiaclust.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

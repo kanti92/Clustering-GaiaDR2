@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from herbigclust.quality import (
+from gaiaclust.quality import (
     apply_quality_cuts,
     compute_ruwe,
     mask_parallax_snr,

@@ -138,3 +138,74 @@ def make_synthetic_region(
 
     host = {k: float(df.loc[0, k]) for k in ("ra", "dec", "parallax", "pmra", "pmdec")}
     return SyntheticRegion(catalogue=df, host=host, host_source_id=int(df.loc[0, "source_id"]))
+
+
+def galactic_velocities_to_astrometry(
+    l_deg: np.ndarray,
+    b_deg: np.ndarray,
+    distance_pc: np.ndarray,
+    U: np.ndarray,
+    V: np.ndarray,
+    W: np.ndarray,
+) -> pd.DataFrame:
+    """Gaia-like astrometry (and radial velocity) of stars with given positions and (U, V, W)."""
+    from astropy import units as u
+    from astropy.coordinates import ICRS, CartesianDifferential, Galactic, SphericalRepresentation
+
+    pos = SphericalRepresentation(
+        lon=np.asarray(l_deg) * u.deg, lat=np.asarray(b_deg) * u.deg, distance=distance_pc * u.pc
+    ).to_cartesian()
+    vel = CartesianDifferential(U * u.km / u.s, V * u.km / u.s, W * u.km / u.s)
+    icrs = Galactic(pos.with_differentials(vel)).transform_to(ICRS())
+    return pd.DataFrame(
+        {
+            "ra": icrs.ra.deg,
+            "dec": icrs.dec.deg,
+            "parallax": 1000.0 / np.asarray(distance_pc),
+            "pmra": icrs.pm_ra_cosdec.to_value(u.mas / u.yr),
+            "pmdec": icrs.pm_dec.to_value(u.mas / u.yr),
+            "radial_velocity": icrs.radial_velocity.to_value(u.km / u.s),
+        }
+    )
+
+
+def make_synthetic_kinematics(
+    n_field: int = 1000,
+    n_per_group: int = 30,
+    group_centres: tuple[tuple[float, float], ...] = (
+        (-59.0, -55.0),
+        (-69.0, -41.0),
+        (-30.0, -51.0),
+    ),
+    group_sigma: float = 1.5,
+    seed: int = 0,
+) -> pd.DataFrame:
+    """Toy solar-neighbourhood sample with compact groups in the UV plane.
+
+    The default group centres are the Her a, b and c positions of Torres et al. (2019),
+    used only as placement. Stars lie within 100 pc and towards high Galactic latitude,
+    where the line of sight is close to W, so the zero-radial-velocity approximation
+    keeps U and V nearly intact. Columns follow Gaia names, plus the true ``U, V, W``,
+    the ``radial_velocity`` and the truth label ``group`` (-1 for the field).
+    """
+    rng = np.random.default_rng(seed)
+    n_groups = len(group_centres)
+    n = n_field + n_groups * n_per_group
+    l_deg = rng.uniform(0.0, 360.0, n)
+    b_deg = np.rad2deg(np.arcsin(rng.uniform(np.sin(np.deg2rad(70.0)), 1.0, n)))
+    dist = rng.uniform(20.0, 100.0, n)
+    U = rng.normal(-10.0, 40.0, n)
+    V = rng.normal(-20.0, 30.0, n)
+    W = rng.normal(-7.0, 20.0, n)
+    group = np.full(n, -1)
+    for k, (u0, v0) in enumerate(group_centres):
+        sl = slice(n_field + k * n_per_group, n_field + (k + 1) * n_per_group)
+        U[sl] = rng.normal(u0, group_sigma, n_per_group)
+        V[sl] = rng.normal(v0, group_sigma, n_per_group)
+        W[sl] = rng.normal(-5.0, group_sigma, n_per_group)
+        group[sl] = k
+    df = galactic_velocities_to_astrometry(l_deg, b_deg, dist, U, V, W)
+    df.insert(0, "source_id", np.arange(n, dtype=np.int64) + 10**15)
+    df["U_true"], df["V_true"], df["W_true"] = U, V, W
+    df["group"] = group
+    return df

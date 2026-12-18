@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from herbigclust.features import (
+from gaiaclust.features import (
     absolute_g,
     add_features,
     cartesian_xyz,
@@ -62,3 +62,23 @@ def test_standardize():
     np.testing.assert_allclose(scaler.transform([[2.0, 20.0]])[0], [0.0, 0.0], atol=1e-12)
     with pytest.raises(ValueError, match="NaN"):
         standardize(pd.DataFrame({"a": [1.0, np.nan]}), ["a"])
+
+
+def test_cartesian_galactic_frame():
+    # The Galactic centre direction maps to +X, the north Galactic pole to +Z.
+    x, y, z = cartesian_xyz(
+        [266.40499, 192.85948], [-28.93617, 27.12825], [100.0, 100.0], "galactic"
+    )
+    np.testing.assert_allclose(x, [100.0, 0.0], atol=1e-3)
+    np.testing.assert_allclose(y, [0.0, 0.0], atol=1e-3)
+    np.testing.assert_allclose(z, [0.0, 100.0], atol=1e-3)
+    with pytest.raises(ValueError):
+        cartesian_xyz([0.0], [0.0], [1.0], "ecliptic")
+
+
+def test_feature_sets():
+    from gaiaclust.features import FEATURE_SETS
+
+    assert FEATURE_SETS["membership"] == ("X", "Y", "Z", "pmra", "pmdec")
+    assert FEATURE_SETS["sky"] == ("ra", "dec", "parallax", "pmra", "pmdec")
+    assert FEATURE_SETS["kinematic"] == ("U", "V", "Vpec", "VToomre", "VdE")
